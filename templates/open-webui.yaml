@@ -1,0 +1,76 @@
+---
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: open-webui-deployment
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: open-webui
+spec:
+  selector:
+    matchLabels:
+      app: open-webui
+  replicas: 1
+  template:
+    metadata:
+      labels:
+        app: open-webui
+    spec:
+      containers:
+      - name: open-webui
+        image: {{ index .Values "open-webui" "image" | quote }}
+        ports:
+        - containerPort: 80
+          name: open-webui
+        env:
+        # Do not track!
+        - name: SCARF_NO_ANALYTICS
+          value: 'true'
+        - name: DO_NOT_TRACK
+          value: 'true'
+        - name: ANONYMIZED_TELEMETRY
+          value: 'false'
+
+        # Enable oAuth
+        - name: ENABLE_OAUTH_SIGNUP
+          value: 'True'
+        - name: ENABLE_OAUTH_ROLE_MANAGEMENT
+          value: 'False'
+
+        # SSL cert
+        - name: SSL_CERTFILE
+          value: /app/backend/data/certs/server.crt
+        - name: SSL_KEYFILE
+          value: /app/backend/data/certs/server.key
+
+        # Set client timeout
+        - name: AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST
+          value: '12'
+        envFrom:
+        - configMapRef:
+            name: proxy-config
+        - configMapRef:
+            name: globus-config
+        - secretRef:
+            name: globus-secrets
+        - configMapRef:
+            name: open-webui-config
+        - secretRef:
+            name: open-webui-secrets
+      imagePullSecrets:
+        - name: goharborcred
+
+---
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: open-webui-config
+  namespace: {{ .Release.Namespace }}
+data:
+  DEFAULT_USER_ROLE: {{ index .Values "open-webui" "defaultUserRole" | quote }}
+  GATEWAY_API_WHOAMI_URL: {{ index .Values "inference-api" "url" | printf "%s/resource_server/whoami" | quote }}
+  USER_AGENT: {{ index .Values "open-webui" "userAgent" | quote }}
+  WEBUI_NAME: {{ index .Values "open-webui" "name" | quote }}
+  WEBUI_URL: {{ index .Values "open-webui" "url" | quote }}

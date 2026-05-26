@@ -1,23 +1,81 @@
 http_proxy: http://proxy.alcf.anl.gov:3128/
 https_proxy: http://proxy.alcf.anl.gov:3128/
 
-gunicorn:
-  GUNICORN_WORKERS: 1
+globus:
+  authorized:
+    serviceUsernames: []
+    idpDomains: []
+    groupsPerIDP: {}
 
-inference_api:
+  application:
+    id:
+    secret:
+
+  dashboard:
+    id:
+    secret:
+    group:
+    policyID:
+    redirectUri: http://localhost:8000/dashboard/callback
+
+  client:
+    id:
+    secret:
+    oAuthScopes:
+    - openid
+    - email
+    - profile
+    scope:
+    highAssurancePolicy:
+
+  policies:
+
+gunicorn:
+  workers: 1
+
+inference-api:
   image: ghcr.io/lowpolyneko/inference-api:4180f5217c0fc8239d2483a3278856549f7ce573
-  RATE_LIMIT_PER_SEC_PER_USER: 40
-  REDIS_URL: redis://127.0.0.1:6379/1
-  METIS_STATUS_URL: https://metis.alcf.anl.gov/status
-  GLOBUS_DASHBOARD_REDIRECT_URI: http://localhost:8000/dashboard/callback
+
+  url: https://inference-api.alcf.anl.gov
+
+  secretKey:
+
+  serviceAccount:
+    id:
+    secret:
+
+  metis:
+    statusUrl: https://metis.alcf.anl.gov/status
+    gptOssApiKey:
+    maverickApiKey:
+
+  streaming:
+    serverHost:
+    internalSecret:
+
+  rateLimitPerSecPerUser: 40
 
 postgres:
   image: goharbor.alcf.anl.gov/inference-service/postgres:15
-  POSTGRES_DB: postgres
-  POSTGRES_USER: dataportaldev
-  PGPORT: 5432
-  STORAGE_SIZE: 50Mi
+
+  db: postgres
+  port: 5432
+
+  user: dataportaldev
+  password:
+
+  pvcSize: 50Mi
 
 redis:
   image: goharbor.alcf.anl.gov/inference-service/redis:7
-  PORT: 6379
+
+  port: 6379
+
+open-webui:
+  image: ghcr.io/argonne-lcf/open-webui:git-18bfabb
+
+  name: ALCF Inference Service
+  url: https://inference.alcf.anl.gov # This tells the backend to redirect the authentication to the frontend w/ the auth code
+
+  defaultUserRole: user
+  userAgent: Open-WebUI-AuroraGPT

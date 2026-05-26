@@ -1,0 +1,33 @@
+---
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: globus-config
+  namespace: {{ .Release.Namespace }}
+data:
+  AUTHORIZED_GLOBUS_SERVICE_USERNAMES: {{ .Values.globus.authorized.serviceUsernames | toStrings | toJson | quote }}
+  AUTHORIZED_GROUPS_PER_IDP: {{ .Values.globus.authorized.groupsPerIDP | toJson | quote }}
+  AUTHORIZED_IDP_DOMAINS: {{ .Values.globus.authorized.idpDomains | toStrings | join "\n" | quote }}
+  GLOBUS_APPLICATION_ID: {{ .Values.globus.application.id | quote }}
+  GLOBUS_CLIENT_ID: {{ .Values.globus.client.id | quote }}
+  GLOBUS_DASHBOARD_APPLICATION_ID: {{ .Values.globus.dashboard.id | quote }}
+  GLOBUS_DASHBOARD_GROUP: {{ .Values.globus.dashboard.group | quote }}
+  GLOBUS_DASHBOARD_POLICY_ID: {{ .Values.globus.dashboard.policyID | quote }}
+  GLOBUS_DASHBOARD_REDIRECT_URI: {{ .Values.globus.dashboard.redirectUri | quote }}
+  GLOBUS_HIGH_ASSURANCE_POLICY:  {{ .Values.globus.client.highAssurancePolicy | quote }}
+  GLOBUS_INFERENCE_SERVICE_SCOPE: {{ .Values.globus.client.scope | quote }}
+  GLOBUS_OAUTH_SCOPE: {{ .Values.globus.client.oAuthScopes | toStrings | join " " | printf "%s %s" .Values.globus.client.scope | quote }}
+  GLOBUS_POLICIES: {{ .Values.globus.policies | quote }}
+
+---
+
+apiVersion: v1
+kind: Secret
+metadata: 
+  name: globus-secrets
+  namespace: {{ .Release.Namespace }}
+stringData:
+  GLOBUS_APPLICATION_SECRET: {{ .Values.globus.application.secret | quote }}
+  GLOBUS_CLIENT_SECRET: {{ .Values.globus.client.secret | quote }}
+  GLOBUS_DASHBOARD_APPLICATION_SECRET: {{ .Values.globus.dashboard.secret | quote }}
