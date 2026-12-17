@@ -1,93 +1,129 @@
----
-
+{{- if .Values.postgres.enabled }}
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
-  name: postgres-deployment
+  name: {{ include "first.postgresName" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-    app: postgres
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
 spec:
+  serviceName: {{ include "first.postgresName" . }}
+  replicas: 1
+  revisionHistoryLimit: 5
   selector:
     matchLabels:
-      app: postgres
-  replicas: 1
+      {{- include "first.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: postgres
   template:
     metadata:
       labels:
-        app: postgres
+        {{- include "first.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: postgres
     spec:
-      containers:
-      - name: postgres
-        image: {{ .Values.postgres.image | quote }}
-        ports:
-        - containerPort: {{ .Values.postgres.port }}
-          name: postgres
-        envFrom:
-        - configMapRef:
-            name: postgres-config
-        - secretRef:
-            name: postgres-secrets
-        volumeMounts:
-          - name: postgres-storage
-            mountPath: /var/lib/postgresql/data
-      volumes:
-        - name: postgres-storage
-          persistentVolumeClaim:
-            claimName: postgres-storage
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.postgres.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
-        - name: goharborcred
-
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: postgres
+          image: "{{ .Values.postgres.image.repository }}:{{ .Values.postgres.image.tag }}"
+          imagePullPolicy: {{ .Values.postgres.image.pullPolicy }}
+          ports:
+            - name: postgres
+              containerPort: 5432
+              protocol: TCP
+          env:
+            - name: POSTGRES_DB
+              value: {{ .Values.database.name | quote }}
+            - name: POSTGRES_USER
+              value: {{ .Values.database.user | quote }}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "first.databaseSecretName" . }}
+                  key: POSTGRES_PASSWORD
+          securityContext:
+            {{- toYaml .Values.postgres.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+            - name: postgres-run
+              mountPath: /run/postgresql
+          startupProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.postgres.resources | nindent 12 }}
+      volumes:
+        - name: postgres-run
+          emptyDir: {}
+      {{- if not .Values.postgres.persistence.enabled }}
+        - name: data
+          emptyDir: {}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if .Values.postgres.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "first.selectorLabels" . | nindent 10 }}
+          app.kubernetes.io/component: postgres
+      spec:
+        accessModes:
+          {{- toYaml .Values.postgres.persistence.accessModes | nindent 10 }}
+        resources:
+          requests:
+            storage: {{ .Values.postgres.persistence.size | quote }}
+        {{- include "first.storageClass" .Values.postgres.persistence.storageClass | nindent 8 }}
+  {{- end }}
 ---
-
-apiVersion: v1
-kind: Secret
-metadata:
-  name: postgres-secrets
-  namespace: {{ .Release.Namespace }}
-stringData:
-  POSTGRES_PASSWORD: {{ .Values.postgres.password | quote }}
-
----
-
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: postgres-config
-  namespace: {{ .Release.Namespace }}
-data:
-  POSTGRES_DB: {{ .Values.postgres.db | quote }}
-  POSTGRES_USER: {{ .Values.postgres.user | quote }}
-
----
-
 apiVersion: v1
 kind: Service
 metadata:
-  name: postgres-service
+  name: {{ include "first.postgresName" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-    app: postgres
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
 spec:
+  type: ClusterIP
   selector:
-    app: postgres
+    {{- include "first.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
   ports:
     - name: postgres
-      port: {{ .Values.postgres.port | default 5432 }}
-      targetPort: {{ .Values.postgres.port | default 5432 }}
-  type: ClusterIP
-
----
-
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: postgres-storage
-  namespace: {{ .Release.Namespace }}
-spec:
-  accessModes:
-    - ReadWriteMany
-  resources:
-    requests:
-      storage: {{ .Values.postgres.pvcSize }}
-  storageClassName: camel
+      port: {{ .Values.postgres.service.port }}
+      targetPort: postgres
+      protocol: TCP
+{{- end }}

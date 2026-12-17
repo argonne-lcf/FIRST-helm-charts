@@ -1,0 +1,6 @@
+.git/
+.env
+.env*
+*.tgz
+ci/
+.DS_Store

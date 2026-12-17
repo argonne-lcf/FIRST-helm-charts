@@ -1,0 +1,41 @@
+{{- /*
+ConfigMaps carry non-secret FIRST settings only. Connection URLs stay in the
+separate runtime Secrets rendered in secrets.yaml.
+*/ -}}
+{{- if .Values.gateway.enabled }}
+{{- $config := mergeOverwrite (deepCopy .Values.config) .Values.gateway.env }}
+{{- $config = mergeOverwrite $config (dict "FIRST_PROMPT_STORAGE_DIR" .Values.promptRecords.mountPath) }}
+{{- if .Values.gateway.metrics.enabled }}
+{{- $config = mergeOverwrite $config (dict "FIRST_APISERVER_METRICS_PORT" (toString .Values.gateway.metrics.port)) }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "first.gatewayName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+data:
+  {{- range $key, $value := $config }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+{{- end }}
+---
+{{- if .Values.controller.enabled }}
+{{- $config := mergeOverwrite (deepCopy .Values.config) .Values.controller.env }}
+{{- $healthURL := printf "http://%s:%v/health" (include "first.gatewayName" .) .Values.gateway.service.port }}
+{{- $config = mergeOverwrite $config (dict "FIRST_GATEWAY_HEALTH_URL" $healthURL) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "first.controllerName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller-manager
+data:
+  {{- range $key, $value := $config }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+{{- end }}

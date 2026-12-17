@@ -1,0 +1,17 @@
+{{- if and .Values.gateway.enabled .Values.promptRecords.enabled (not .Values.promptRecords.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "first.promptRecordsClaimName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: prompt-records
+spec:
+  accessModes:
+    {{- toYaml .Values.promptRecords.accessModes | nindent 4 }}
+  resources:
+    requests:
+      storage: {{ .Values.promptRecords.size | quote }}
+  {{- include "first.storageClass" .Values.promptRecords.storageClass | nindent 2 }}
+{{- end }}

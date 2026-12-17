@@ -1,0 +1,39 @@
+FIRST v2 core resources have been rendered for release {{ .Release.Name }}.
+
+{{- if .Values.gateway.enabled }}
+Gateway Service:
+  {{ include "first.gatewayName" . }}.{{ .Release.Namespace }}.svc:{{ .Values.gateway.service.port }}
+{{- if not .Values.ingress.enabled }}
+No public Ingress was created. Configure the existing front door or set ingress.enabled=true.
+{{- end }}
+{{- end }}
+
+{{- if .Values.controller.enabled }}
+Admin API (private only):
+  kubectl -n {{ .Release.Namespace }} port-forward service/{{ include "first.controllerName" . }} {{ .Values.controller.service.port }}:{{ .Values.controller.service.port }}
+Never expose the controller-manager through the public gateway Ingress.
+{{- end }}
+
+{{- if .Values.migrations.enabled }}
+Migration Job:
+  kubectl -n {{ .Release.Namespace }} logs job/{{ include "first.migrationName" . }}
+{{- else }}
+Migrations are externally managed. Run Alembic before expecting application Pods to become ready.
+{{- end }}
+
+{{- if and (not .Values.gateway.existingSecret) .Values.gateway.enabled }}
+WARNING: chart-generated gateway Secrets are intended for development only.
+Replace every REPLACE_ME value and use existingSecret for production.
+{{- end }}
+
+The chart does not seed the FIRST resource catalog. Use first-admin plan/apply
+with a reviewed, complete catalog after migrations complete.
+
+{{- if and .Values.gateway.enabled .Values.gateway.metrics.enabled }}
+Metrics Service (internal only):
+  {{ include "first.gatewayMetricsName" . }}.{{ .Release.Namespace }}.svc:{{ .Values.gateway.metrics.port }}
+{{- end }}
+
+After rotating Secret contents, restart the affected Deployments. Environment
+variables from Secrets do not change inside running containers.
+  kubectl -n {{ .Release.Namespace }} rollout restart deployment -l app.kubernetes.io/instance={{ .Release.Name }}

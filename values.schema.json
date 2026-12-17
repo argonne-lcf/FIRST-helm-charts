@@ -1,0 +1,279 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "FIRST v2 Helm values",
+  "type": "object",
+  "required": [
+    "image", "config", "gateway", "controller", "database",
+    "migrations", "postgres", "redis", "promptRecords", "pki", "ingress"
+  ],
+  "properties": {
+    "nameOverride": {"type": "string", "maxLength": 63},
+    "fullnameOverride": {"type": "string", "maxLength": 63},
+    "image": {
+      "type": "object",
+      "required": ["repository", "tag", "pullPolicy"],
+      "properties": {
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {"type": "string"},
+        "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+      }
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {"name": {"type": "string", "minLength": 1}}
+      }
+    },
+    "config": {"$ref": "#/definitions/envMap"},
+    "gateway": {
+      "type": "object",
+      "required": ["enabled", "replicaCount", "secretEnv", "service"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "replicaCount": {"type": "integer", "minimum": 0},
+        "existingSecret": {"type": "string"},
+        "secretEnv": {"$ref": "#/definitions/envMap"},
+        "env": {"$ref": "#/definitions/envMap"},
+        "command": {"type": "array", "items": {"type": "string"}},
+        "service": {"$ref": "#/definitions/service"},
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "port": {"$ref": "#/definitions/port"},
+            "annotations": {"type": "object"}
+          }
+        }
+      }
+    },
+    "controller": {
+      "type": "object",
+      "required": ["enabled", "secretEnv", "service"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "existingSecret": {"type": "string"},
+        "secretEnv": {"$ref": "#/definitions/envMap"},
+        "env": {"$ref": "#/definitions/envMap"},
+        "service": {
+          "allOf": [
+            {"$ref": "#/definitions/service"},
+            {"properties": {"type": {"enum": ["ClusterIP"]}}}
+          ]
+        }
+      }
+    },
+    "database": {
+      "type": "object",
+      "required": ["name", "user", "password", "port"],
+      "properties": {
+        "existingSecret": {"type": "string"},
+        "url": {"type": "string"},
+        "host": {"type": "string"},
+        "port": {"$ref": "#/definitions/port"},
+        "name": {"type": "string", "minLength": 1},
+        "user": {"type": "string", "minLength": 1},
+        "password": {"type": "string"}
+      }
+    },
+    "migrations": {
+      "type": "object",
+      "required": ["enabled", "waitForCompletion"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "waitForCompletion": {"type": "boolean"},
+        "backoffLimit": {"type": "integer", "minimum": 0},
+        "activeDeadlineSeconds": {"type": "integer", "minimum": 1},
+        "ttlSecondsAfterFinished": {"type": "integer", "minimum": 0}
+      }
+    },
+    "postgres": {
+      "type": "object",
+      "required": ["enabled", "image", "service", "persistence"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "image": {"$ref": "#/definitions/image"},
+        "service": {
+          "type": "object",
+          "properties": {"port": {"$ref": "#/definitions/port"}}
+        },
+        "persistence": {"$ref": "#/definitions/persistence"}
+      }
+    },
+    "redis": {
+      "type": "object",
+      "required": ["enabled", "image", "service", "persistence"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "existingSecret": {"type": "string"},
+        "url": {"type": "string"},
+        "image": {"$ref": "#/definitions/image"},
+        "service": {
+          "type": "object",
+          "properties": {"port": {"$ref": "#/definitions/port"}}
+        },
+        "persistence": {"$ref": "#/definitions/persistence"}
+      }
+    },
+    "promptRecords": {
+      "type": "object",
+      "required": ["enabled", "mountPath"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "existingClaim": {"type": "string"},
+        "size": {"type": "string", "minLength": 1},
+        "storageClass": {"type": "string"},
+        "accessModes": {"$ref": "#/definitions/accessModes"},
+        "mountPath": {"type": "string", "pattern": "^/"}
+      }
+    },
+    "pki": {
+      "type": "object",
+      "required": ["enabled"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "gatewaySecretName": {"type": "string"},
+        "controllerSecretName": {"type": "string"},
+        "upstream": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "secretName"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+              },
+              "secretName": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "required": ["enabled", "hosts"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "className": {"type": "string"},
+        "annotations": {"type": "object"},
+        "hosts": {"type": "array"},
+        "tls": {"type": "array"}
+      }
+    },
+    "open-webui": {
+      "type": "object",
+      "required": ["enabled", "image", "imagePullPolicy", "replicaCount", "url", "existingSecret"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "image": {"type": "string", "minLength": 1},
+        "imagePullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]},
+        "replicaCount": {"type": "integer", "minimum": 0},
+        "url": {"type": "string", "minLength": 1},
+        "name": {"type": "string"},
+        "userAgent": {"type": "string"},
+        "defaultUserRole": {"type": "string"},
+        "env": {"$ref": "#/definitions/envMap"},
+        "annotations": {"type": "object"},
+        "podAnnotations": {"type": "object"},
+        "podSecurityContext": {"type": "object"},
+        "securityContext": {"type": "object"},
+        "resources": {"type": "object"},
+        "existingSecret": {"type": "string"},
+        "service": {"$ref": "#/definitions/service"},
+        "startupProbe": {"type": "object"},
+        "readinessProbe": {"type": "object"},
+        "livenessProbe": {"type": "object"},
+        "tlsSecretName": {"type": "string"},
+        "persistence": {
+          "type": "object",
+          "required": ["enabled"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "existingClaim": {"type": "string"},
+            "size": {"type": "string", "minLength": 1},
+            "storageClass": {"type": "string"},
+            "accessModes": {"$ref": "#/definitions/accessModes"},
+            "mountPath": {"type": "string", "pattern": "^/"}
+          }
+        }
+      }
+    },
+    "globus": {
+      "type": "object",
+      "properties": {
+        "existingSecret": {"type": "string"},
+        "authorized": {
+          "type": "object",
+          "properties": {
+            "idpDomains": {
+              "type": "array",
+              "items": {"type": "string", "pattern": "\\S"}
+            },
+            "groupsPerIDP": {
+              "type": "object",
+              "additionalProperties": {"type": "string"}
+            }
+          }
+        },
+        "client": {
+          "type": "object",
+          "properties": {
+            "id": {"type": "string"},
+            "secret": {"type": "string"},
+            "oAuthScopes": {"type": "array", "items": {"type": "string"}},
+            "scope": {"type": "string"},
+            "redirectUri": {"type": "string"},
+            "highAssurancePolicy": {"type": "string"}
+          }
+        }
+      }
+    },
+    "http_proxy": {"type": "string"},
+    "https_proxy": {"type": "string"},
+    "no_proxy": {"type": "string"},
+    "nodeSelector": {"type": "object"},
+    "affinity": {"type": "object"},
+    "tolerations": {"type": "array"}
+  },
+  "definitions": {
+    "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "envMap": {
+      "type": "object",
+      "additionalProperties": {"type": ["string", "number", "boolean"]}
+    },
+    "image": {
+      "type": "object",
+      "required": ["repository", "tag", "pullPolicy"],
+      "properties": {
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {"type": "string", "minLength": 1},
+        "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+      }
+    },
+    "service": {
+      "type": "object",
+      "properties": {
+        "type": {"enum": ["ClusterIP", "NodePort", "LoadBalancer"]},
+        "port": {"$ref": "#/definitions/port"},
+        "annotations": {"type": "object"}
+      }
+    },
+    "accessModes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"enum": ["ReadWriteOnce", "ReadWriteMany", "ReadOnlyMany", "ReadWriteOncePod"]}
+    },
+    "persistence": {
+      "type": "object",
+      "required": ["enabled"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "size": {"type": "string", "minLength": 1},
+        "storageClass": {"type": "string"},
+        "accessModes": {"$ref": "#/definitions/accessModes"}
+      }
+    }
+  }
+}
