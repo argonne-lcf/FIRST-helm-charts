@@ -1,0 +1,178 @@
+{{- if .Values.gateway.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "first.gatewayName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+  {{- with .Values.gateway.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: {{ .Values.gateway.replicaCount }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "first.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: gateway
+  template:
+    metadata:
+      labels:
+        {{- include "first.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: gateway
+      annotations:
+        checksum/config: {{ sha256sum (toYaml (dict "common" .Values.config "workload" .Values.gateway.env)) }}
+        {{- with .Values.gateway.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.gateway.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.migrations.waitForCompletion }}
+      initContainers:
+        {{- include "first.migrationInitContainer" . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: gateway
+          image: {{ include "first.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.gateway.command }}
+          command:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 7000
+              protocol: TCP
+            {{- if .Values.gateway.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.gateway.metrics.port }}
+              protocol: TCP
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "first.gatewayName" . }}
+            - secretRef:
+                name: {{ include "first.gatewaySecretName" . }}
+          env:
+            - name: FIRST_DB_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "first.databaseSecretName" . }}
+                  key: FIRST_DB_URL
+            - name: FIRST_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "first.redisSecretName" . }}
+                  key: FIRST_REDIS_URL
+          securityContext:
+            {{- toYaml .Values.gateway.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: prompt-records
+              mountPath: {{ .Values.promptRecords.mountPath }}
+            {{- include "first.pkiVolumeMounts" . | nindent 12 }}
+            {{- with .Values.gateway.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.gateway.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.gateway.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.gateway.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.gateway.resources | nindent 12 }}
+          terminationMessagePolicy: FallbackToLogsOnError
+      terminationGracePeriodSeconds: 30
+      volumes:
+        - name: prompt-records
+          {{- if .Values.promptRecords.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "first.promptRecordsClaimName" . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- include "first.pkiVolumes" (dict "root" . "component" "gateway") | nindent 8 }}
+        {{- with .Values.gateway.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "first.gatewayName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+  {{- with .Values.gateway.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.gateway.service.type }}
+  selector:
+    {{- include "first.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+  ports:
+    - name: http
+      port: {{ .Values.gateway.service.port }}
+      targetPort: http
+      protocol: TCP
+    {{- if .Values.gateway.metrics.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "first.gatewayMetricsName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-metrics
+  {{- with .Values.gateway.metrics.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "first.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+  ports:
+    - name: metrics
+      port: {{ .Values.gateway.metrics.port }}
+      targetPort: metrics
+      protocol: TCP
+    {{- end }}
+{{- end }}

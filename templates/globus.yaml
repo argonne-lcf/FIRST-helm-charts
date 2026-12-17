@@ -1,33 +1,38 @@
----
-
+{{- if index .Values "open-webui" "enabled" }}
+{{- if empty .Values.globus.authorized.idpDomains }}
+{{- required "globus.authorized.idpDomains must contain at least one domain when Open WebUI is enabled" "" }}
+{{- end }}
+{{- $_ := required "globus.client.id is required when Open WebUI is enabled" .Values.globus.client.id -}}
+{{- $_ := required "globus.client.scope must name the inference scope when Open WebUI is enabled" .Values.globus.client.scope -}}
+{{- $requestedScopes := printf "%s %s" (.Values.globus.client.oAuthScopes | toStrings | join " ") .Values.globus.client.scope -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: globus-config
+  name: {{ include "first.globusConfigName" . }}
   namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: open-webui
 data:
-  AUTHORIZED_GLOBUS_SERVICE_USERNAMES: {{ .Values.globus.authorized.serviceUsernames | toStrings | toJson | quote }}
   AUTHORIZED_GROUPS_PER_IDP: {{ .Values.globus.authorized.groupsPerIDP | toJson | quote }}
   AUTHORIZED_IDP_DOMAINS: {{ .Values.globus.authorized.idpDomains | toStrings | join "\n" | quote }}
-  GLOBUS_APPLICATION_ID: {{ .Values.globus.application.id | quote }}
   GLOBUS_CLIENT_ID: {{ .Values.globus.client.id | quote }}
-  GLOBUS_DASHBOARD_APPLICATION_ID: {{ .Values.globus.dashboard.id | quote }}
-  GLOBUS_DASHBOARD_GROUP: {{ .Values.globus.dashboard.group | quote }}
-  GLOBUS_DASHBOARD_POLICY_ID: {{ .Values.globus.dashboard.policyID | quote }}
-  GLOBUS_DASHBOARD_REDIRECT_URI: {{ .Values.globus.dashboard.redirectUri | quote }}
-  GLOBUS_HIGH_ASSURANCE_POLICY:  {{ .Values.globus.client.highAssurancePolicy | quote }}
+  GLOBUS_REDIRECT_URI: {{ .Values.globus.client.redirectUri | quote }}
+  GLOBUS_HIGH_ASSURANCE_POLICY: {{ .Values.globus.client.highAssurancePolicy | quote }}
   GLOBUS_INFERENCE_SERVICE_SCOPE: {{ .Values.globus.client.scope | quote }}
-  GLOBUS_OAUTH_SCOPE: {{ .Values.globus.client.oAuthScopes | toStrings | join " " | printf "%s %s" .Values.globus.client.scope | quote }}
-  GLOBUS_POLICIES: {{ .Values.globus.policies | quote }}
-
+  GLOBUS_OAUTH_SCOPE: {{ $requestedScopes | quote }}
+{{- if not .Values.globus.existingSecret }}
 ---
-
 apiVersion: v1
 kind: Secret
-metadata: 
-  name: globus-secrets
+metadata:
+  name: {{ include "first.globusSecretName" . }}
   namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: open-webui
+type: Opaque
 stringData:
-  GLOBUS_APPLICATION_SECRET: {{ .Values.globus.application.secret | quote }}
-  GLOBUS_CLIENT_SECRET: {{ .Values.globus.client.secret | quote }}
-  GLOBUS_DASHBOARD_APPLICATION_SECRET: {{ .Values.globus.dashboard.secret | quote }}
+  GLOBUS_CLIENT_SECRET: {{ required "globus.client.secret is required when globus.existingSecret is empty" .Values.globus.client.secret | quote }}
+{{- end }}
+{{- end }}

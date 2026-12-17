@@ -1,81 +1,357 @@
-http_proxy: http://proxy.alcf.anl.gov:3128/
-https_proxy: http://proxy.alcf.anl.gov:3128/
+# Core FIRST v2 deployment with external datastores and managed Secrets.
+# README.md shows development overrides for bundled datastores and dev Secrets.
+nameOverride: ""
+fullnameOverride: ""
 
+image:
+  repository: ghcr.io/argonne-lcf/first_gateway
+  # Defaults to Chart.appVersion. The FIRST CI publishes short commit-SHA tags.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+  # - name: ghcr-pull-secret
+
+
+# Globus settings used only by the optional Open WebUI workload. The V2
+# gateway and controller-manager use FIRST_GLOBUS__ settings instead.
 globus:
+  existingSecret: globus-secrets
   authorized:
-    serviceUsernames: []
     idpDomains: []
+    # Values are comma-separated group UUID strings, not JSON arrays.
+    # Example: {"idp.example.org": "group-uuid-1,group-uuid-2"}
     groupsPerIDP: {}
-
-  application:
-    id:
-    secret:
-
-  dashboard:
-    id:
-    secret:
-    group:
-    policyID:
-    redirectUri: http://localhost:8000/dashboard/callback
-
   client:
-    id:
-    secret:
-    oAuthScopes:
-    - openid
-    - email
-    - profile
-    scope:
-    highAssurancePolicy:
-
-  policies:
-
-gunicorn:
-  workers: 1
-
-inference-api:
-  image: ghcr.io/lowpolyneko/inference-api:4180f5217c0fc8239d2483a3278856549f7ce573
-
-  url: https://inference-api.alcf.anl.gov
-
-  secretKey:
-
-  serviceAccount:
-    id:
-    secret:
-
-  metis:
-    statusUrl: https://metis.alcf.anl.gov/status
-    gptOssApiKey:
-    maverickApiKey:
-
-  streaming:
-    serverHost:
-    internalSecret:
-
-  rateLimitPerSecPerUser: 40
-
-postgres:
-  image: goharbor.alcf.anl.gov/inference-service/postgres:15
-
-  db: postgres
-  port: 5432
-
-  user: dataportaldev
-  password:
-
-  pvcSize: 50Mi
-
-redis:
-  image: goharbor.alcf.anl.gov/inference-service/redis:7
-
-  port: 6379
+    id: ""
+    secret: ""
+    oAuthScopes: [openid, email, profile]
+    # Inference scope requested during login and selected from other_tokens.
+    scope: ""
+    # Optional OAuth callback override. Leave empty for request-derived URLs.
+    redirectUri: ""
+    highAssurancePolicy: ""
 
 open-webui:
+  # Disabled until OAuth clients, external URL, and UI secrets are configured.
+  enabled: false
   image: ghcr.io/argonne-lcf/open-webui:git-18bfabb
-
-  name: ALCF Inference Service
-  url: https://inference.alcf.anl.gov # This tells the backend to redirect the authentication to the frontend w/ the auth code
-
+  imagePullPolicy: IfNotPresent
+  replicaCount: 1
+  name: FIRST Inference Service
+  url: http://localhost:8080
   defaultUserRole: user
-  userAgent: Open-WebUI-AuroraGPT
+  userAgent: Open-WebUI
+  # Non-secret environment values. Credentials belong in existingSecret.
+  env:
+    SCARF_NO_ANALYTICS: "true"
+    DO_NOT_TRACK: "true"
+    ANONYMIZED_TELEMETRY: "false"
+    ENABLE_OAUTH_SIGNUP: "True"
+    ENABLE_OAUTH_ROLE_MANAGEMENT: "False"
+    AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST: "12"
+  annotations: {}
+  podAnnotations: {}
+  podSecurityContext: {}
+  securityContext: {}
+  resources: {}
+  # This existing Secret must contain a stable WEBUI_SECRET_KEY.
+  existingSecret: open-webui-secrets
+  service:
+    type: ClusterIP
+    port: 80
+    annotations: {}
+  startupProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 30
+  readinessProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 6
+  livenessProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 3
+  persistence:
+    enabled: true
+    existingClaim: ""
+    size: 10Gi
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+    mountPath: /app/backend/data
+  # Optional Secret containing server.crt and server.key for backend TLS.
+  # Leave empty when TLS terminates at the front door.
+  tlsSecretName: ""
+
+http_proxy: ""
+https_proxy: ""
+# The gateway hostname is appended automatically by the UI proxy ConfigMap.
+no_proxy: ".svc,.cluster.local"
+
+# Non-secret settings shared by gateway and controller-manager. Values must be
+# strings; nested FIRST settings use JSON plus the double-underscore delimiter.
+# Replace every REPLACE_ME and configure authorization for your environment.
+# Data staging is disabled until its collection ID and client are configured.
+config:
+  FIRST_LOG_LEVEL: INFO
+  FIRST_GLOBUS__POLICIES: '["REPLACE_ME"]'
+  FIRST_GLOBUS__USER_GROUPS: "[]"
+  FIRST_GLOBUS__ADMIN_GROUP: REPLACE_ME
+  FIRST_GLOBUS__AUTHORIZED_IDP_DOMAINS: '["example.org"]'
+  FIRST_GLOBUS__AUTHORIZED_GROUPS_PER_IDP: "{}"
+  FIRST_GLOBUS__AUTHORIZED_SERVICE_USERNAMES: "[]"
+  FIRST_DATA_STAGING_GLOBUS_COLLECTION_ID: ""
+
+# Both application Deployments use the same image but deliberately receive
+# different Secrets. Never put Compute or Keycloak credentials in gateway.env.
+gateway:
+  enabled: true
+  replicaCount: 4
+  existingSecret: first-gateway-secret
+  secretEnv:
+    FIRST_GLOBUS__APP_ID: REPLACE_ME
+    FIRST_GLOBUS__APP_SECRET: REPLACE_ME
+    # FIRST_DATA_STAGING_CLIENT_ID: ""
+    # FIRST_DATA_STAGING_CLIENT_SECRET: ""
+    # FIRST_UPSTREAM_KEY_EXAMPLE: ""
+  env: {}
+  annotations: {}
+  podAnnotations: {}
+  podSecurityContext:
+    fsGroup: 900
+    fsGroupChangePolicy: OnRootMismatch
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+    runAsNonRoot: true
+    runAsUser: 900
+    runAsGroup: 900
+    seccompProfile:
+      type: RuntimeDefault
+  resources: {}
+  service:
+    type: ClusterIP
+    port: 7000
+    annotations: {}
+  metrics:
+    enabled: true
+    port: 9101
+    annotations: {}
+  startupProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 5
+    timeoutSeconds: 5
+    failureThreshold: 60
+  readinessProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 6
+  # TCP checks the listener without restarting a Pod merely because its router
+  # configuration is degraded. FIRST's loop watchdog handles event-loop stalls.
+  livenessProbe:
+    tcpSocket:
+      port: http
+    periodSeconds: 20
+    timeoutSeconds: 5
+    failureThreshold: 3
+  extraVolumes: []
+  extraVolumeMounts: []
+
+controller:
+  enabled: true
+  existingSecret: first-controller-secret
+  secretEnv:
+    FIRST_GLOBUS__APP_ID: REPLACE_ME
+    FIRST_GLOBUS__APP_SECRET: REPLACE_ME
+    FIRST_KEYCLOAK_CLIENTS: "{}"
+    # FIRST_GLOBUS__COMPUTE_CLIENT_ID: ""
+    # FIRST_GLOBUS__COMPUTE_CLIENT_SECRET: ""
+    # FIRST_HEALTH_SLACK_BOT_TOKEN: ""
+    # FIRST_HEALTH_SLACK_CHANNEL: ""
+    # FIRST_UPSTREAM_KEY_EXAMPLE: ""
+  env: {}
+  annotations: {}
+  podAnnotations: {}
+  podSecurityContext:
+    fsGroup: 900
+    fsGroupChangePolicy: OnRootMismatch
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+    runAsNonRoot: true
+    runAsUser: 900
+    runAsGroup: 900
+    seccompProfile:
+      type: RuntimeDefault
+  resources: {}
+  service:
+    type: ClusterIP
+    port: 9100
+    annotations: {}
+  startupProbe:
+    httpGet:
+      path: /healthz
+      port: admin
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 60
+  readinessProbe:
+    httpGet:
+      path: /healthz
+      port: admin
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 6
+  livenessProbe:
+    httpGet:
+      path: /healthz
+      port: admin
+    periodSeconds: 20
+    timeoutSeconds: 3
+    failureThreshold: 3
+  extraVolumes: []
+  extraVolumeMounts: []
+
+# FIRST_DB_URL is read by the migration Job and both applications. If
+# existingSecret is set, it must contain FIRST_DB_URL. When bundled Postgres is
+# also enabled, that Secret must additionally contain POSTGRES_PASSWORD.
+database:
+  existingSecret: first-database-secret
+  url: ""
+  host: ""
+  port: 5432
+  name: first_gateway
+  user: first_gateway
+  password: first-dev-password
+
+migrations:
+  enabled: true
+  # New app Pods wait for the schema heads bundled in their image. Set false
+  # only when an external release process controls schema/application ordering.
+  waitForCompletion: true
+  backoffLimit: 6
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 86400
+  annotations: {}
+  resources: {}
+
+postgres:
+  enabled: false
+  image:
+    repository: postgres
+    tag: "18"
+    pullPolicy: IfNotPresent
+  service:
+    port: 5432
+  resources: {}
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+  podSecurityContext:
+    runAsUser: 999
+    runAsGroup: 999
+    runAsNonRoot: true
+    fsGroup: 999
+    fsGroupChangePolicy: OnRootMismatch
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+    seccompProfile:
+      type: RuntimeDefault
+
+# Redis state is expendable, but persistence avoids losing router/admission
+# state during a replacement. Production should use Redis 8 as in FIRST Compose.
+redis:
+  enabled: false
+  existingSecret: first-redis-secret
+  # Required for external Redis when existingSecret is unset. The generated
+  # Secret stores this URL. Use existingSecret for a URL with a password.
+  url: ""
+  image:
+    repository: redis
+    tag: "8"
+    pullPolicy: IfNotPresent
+  service:
+    port: 6379
+  resources: {}
+  persistence:
+    enabled: true
+    size: 5Gi
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+  podSecurityContext:
+    runAsUser: 999
+    runAsGroup: 999
+    runAsNonRoot: true
+    fsGroup: 999
+    fsGroupChangePolicy: OnRootMismatch
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+    seccompProfile:
+      type: RuntimeDefault
+
+# Disable persistence to use an emptyDir instead. Multi-Pod gateways with
+# prompt shipping need storage that supports ReadWriteMany.
+promptRecords:
+  enabled: true
+  existingClaim: ""
+  size: 50Gi
+  storageClass: ""
+  accessModes: [ReadWriteMany]
+  mountPath: /app/prompt-records
+
+# Each identity Secret must contain pilot_ca.crt, pilot_client.crt and
+# pilot_client.key. The router and control identities must remain distinct.
+pki:
+  enabled: true
+  gatewaySecretName: first-router-pki
+  controllerSecretName: first-control-pki
+  # Each entry is projected at /run/secrets/upstream/<name>/ and must contain
+  # ca.crt, client.crt and client.key for StaticDeployment mTLS.
+  upstream: []
+    # - name: example
+    #   secretName: first-upstream-example
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: inference-gateway.example.org
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+  #  - secretName: inference-gateway-tls
+  #    hosts: [inference-gateway.example.org]
+
+nodeSelector: {}
+affinity: {}
+tolerations: []

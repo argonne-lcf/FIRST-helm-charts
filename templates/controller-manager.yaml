@@ -1,0 +1,141 @@
+{{- if .Values.controller.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "first.controllerName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller-manager
+  {{- with .Values.controller.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  # The Postgres lease allows only one active manager. Recreate avoids a
+  # second Pod failing initial lease acquisition during normal rollouts.
+  replicas: 1
+  revisionHistoryLimit: 5
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "first.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: controller-manager
+  template:
+    metadata:
+      labels:
+        {{- include "first.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: controller-manager
+      annotations:
+        checksum/config: {{ sha256sum (toYaml (dict "common" .Values.config "workload" .Values.controller.env)) }}
+        {{- with .Values.controller.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.controller.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.migrations.waitForCompletion }}
+      initContainers:
+        {{- include "first.migrationInitContainer" . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: controller-manager
+          image: {{ include "first.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [".venv/bin/python", "-m", "first_gateway.controllers.manager"]
+          ports:
+            - name: admin
+              containerPort: 9100
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ include "first.controllerName" . }}
+            - secretRef:
+                name: {{ include "first.controllerSecretName" . }}
+          env:
+            - name: FIRST_DB_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "first.databaseSecretName" . }}
+                  key: FIRST_DB_URL
+            - name: FIRST_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "first.redisSecretName" . }}
+                  key: FIRST_REDIS_URL
+          securityContext:
+            {{- toYaml .Values.controller.securityContext | nindent 12 }}
+          {{- if or .Values.pki.enabled .Values.controller.extraVolumeMounts }}
+          volumeMounts:
+            {{- include "first.pkiVolumeMounts" . | nindent 12 }}
+            {{- with .Values.controller.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          {{- with .Values.controller.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.controller.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.controller.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.controller.resources | nindent 12 }}
+          terminationMessagePolicy: FallbackToLogsOnError
+      terminationGracePeriodSeconds: 20
+      {{- if or .Values.pki.enabled .Values.controller.extraVolumes }}
+      volumes:
+        {{- include "first.pkiVolumes" (dict "root" . "component" "controller") | nindent 8 }}
+        {{- with .Values.controller.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "first.controllerName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller-manager
+  {{- with .Values.controller.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  # Control/admin routes are intentionally cluster-private. Do not create an
+  # Ingress for this Service. Use kubectl port-forward for operator access.
+  type: {{ .Values.controller.service.type }}
+  selector:
+    {{- include "first.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: controller-manager
+  ports:
+    - name: admin
+      port: {{ .Values.controller.service.port }}
+      targetPort: admin
+      protocol: TCP
+{{- end }}

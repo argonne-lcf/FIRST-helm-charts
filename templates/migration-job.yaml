@@ -1,0 +1,62 @@
+{{- if .Values.migrations.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  # A new name per Helm revision makes image/chart upgrades run migrations
+  # without immutable-Job updates. Finished historical Jobs expire via TTL.
+  name: {{ include "first.migrationName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migration
+  {{- with .Values.migrations.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  backoffLimit: {{ .Values.migrations.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migrations.activeDeadlineSeconds }}
+  ttlSecondsAfterFinished: {{ .Values.migrations.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "first.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migration
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        {{- toYaml .Values.gateway.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: alembic
+          image: {{ include "first.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - .venv/bin/alembic
+            - -c
+            - packages/gateway/first_gateway/database/alembic.ini
+            - upgrade
+            - head
+          env:
+            - name: FIRST_DB_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "first.databaseSecretName" . }}
+                  key: FIRST_DB_URL
+          securityContext:
+            {{- toYaml .Values.gateway.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.migrations.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

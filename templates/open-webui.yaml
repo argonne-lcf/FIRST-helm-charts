@@ -1,76 +1,188 @@
----
-
+{{- if index .Values "open-webui" "enabled" }}
+{{- $openWebUI := index .Values "open-webui" -}}
+{{- if not .Values.gateway.enabled }}
+{{- fail "open-webui.enabled requires gateway.enabled=true because it uses the internal gateway for authorization and model discovery" }}
+{{- end }}
+{{- $_ := required "open-webui.existingSecret is required when Open WebUI is enabled" $openWebUI.existingSecret -}}
+{{- $tlsSecretName := $openWebUI.tlsSecretName -}}
+{{- $globusConfig := deepCopy .Values.globus -}}
+{{- $_ := set $globusConfig "client" (omit (deepCopy .Values.globus.client) "secret") -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: open-webui-deployment
+  name: {{ include "first.openWebUIName" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-    app: open-webui
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: open-webui
+  {{- with $openWebUI.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
+  replicas: {{ $openWebUI.replicaCount }}
+  revisionHistoryLimit: 5
   selector:
     matchLabels:
-      app: open-webui
-  replicas: 1
+      {{- include "first.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: open-webui
   template:
     metadata:
       labels:
-        app: open-webui
+        {{- include "first.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: open-webui
+      annotations:
+        checksum/config: {{ sha256sum (toYaml (dict "globus" $globusConfig "open-webui" $openWebUI "proxy" (pick .Values "http_proxy" "https_proxy" "no_proxy"))) }}
+        {{- with $openWebUI.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
     spec:
-      containers:
-      - name: open-webui
-        image: {{ index .Values "open-webui" "image" | quote }}
-        ports:
-        - containerPort: 80
-          name: open-webui
-        env:
-        # Do not track!
-        - name: SCARF_NO_ANALYTICS
-          value: 'true'
-        - name: DO_NOT_TRACK
-          value: 'true'
-        - name: ANONYMIZED_TELEMETRY
-          value: 'false'
-
-        # Enable oAuth
-        - name: ENABLE_OAUTH_SIGNUP
-          value: 'True'
-        - name: ENABLE_OAUTH_ROLE_MANAGEMENT
-          value: 'False'
-
-        # SSL cert
-        - name: SSL_CERTFILE
-          value: /app/backend/data/certs/server.crt
-        - name: SSL_KEYFILE
-          value: /app/backend/data/certs/server.key
-
-        # Set client timeout
-        - name: AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST
-          value: '12'
-        envFrom:
-        - configMapRef:
-            name: proxy-config
-        - configMapRef:
-            name: globus-config
-        - secretRef:
-            name: globus-secrets
-        - configMapRef:
-            name: open-webui-config
-        - secretRef:
-            name: open-webui-secrets
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml $openWebUI.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
-        - name: goharborcred
-
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: open-webui
+          image: {{ $openWebUI.image | quote }}
+          imagePullPolicy: {{ $openWebUI.imagePullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          {{- if or $openWebUI.env $tlsSecretName }}
+          env:
+            {{- range $key, $value := $openWebUI.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- if $tlsSecretName }}
+            - name: SSL_CERTFILE
+              value: /app/backend/data/certs/server.crt
+            - name: SSL_KEYFILE
+              value: /app/backend/data/certs/server.key
+            {{- end }}
+          {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "first.openWebUIProxyConfigName" . }}
+            - configMapRef:
+                name: {{ include "first.globusConfigName" . }}
+            - secretRef:
+                name: {{ include "first.globusSecretName" . }}
+            - configMapRef:
+                name: {{ include "first.openWebUIConfigName" . }}
+            - secretRef:
+                name: {{ $openWebUI.existingSecret }}
+          securityContext:
+            {{- toYaml $openWebUI.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: {{ $openWebUI.persistence.mountPath }}
+            {{- if $tlsSecretName }}
+            - name: backend-tls
+              mountPath: /app/backend/data/certs
+              readOnly: true
+            {{- end }}
+          {{- with $openWebUI.startupProbe }}
+          startupProbe:
+            {{- include "first.openWebUIProbe" (dict "probe" . "tlsSecretName" $tlsSecretName) | nindent 12 }}
+          {{- end }}
+          {{- with $openWebUI.readinessProbe }}
+          readinessProbe:
+            {{- include "first.openWebUIProbe" (dict "probe" . "tlsSecretName" $tlsSecretName) | nindent 12 }}
+          {{- end }}
+          {{- with $openWebUI.livenessProbe }}
+          livenessProbe:
+            {{- include "first.openWebUIProbe" (dict "probe" . "tlsSecretName" $tlsSecretName) | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml $openWebUI.resources | nindent 12 }}
+          terminationMessagePolicy: FallbackToLogsOnError
+      terminationGracePeriodSeconds: 30
+      volumes:
+        - name: data
+          {{- if $openWebUI.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "first.openWebUIPVCName" . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- if $tlsSecretName }}
+        - name: backend-tls
+          secret:
+            secretName: {{ $tlsSecretName }}
+            defaultMode: 0440
+            items:
+              - key: server.crt
+                path: server.crt
+              - key: server.key
+                path: server.key
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
 ---
-
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "first.openWebUIName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: open-webui
+  {{- with $openWebUI.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $openWebUI.service.type }}
+  selector:
+    {{- include "first.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: open-webui
+  ports:
+    - name: http
+      port: {{ $openWebUI.service.port }}
+      targetPort: http
+      protocol: TCP
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: open-webui-config
+  name: {{ include "first.openWebUIConfigName" . }}
   namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: open-webui
 data:
-  DEFAULT_USER_ROLE: {{ index .Values "open-webui" "defaultUserRole" | quote }}
-  GATEWAY_API_WHOAMI_URL: {{ index .Values "inference-api" "url" | printf "%s/resource_server/whoami" | quote }}
-  USER_AGENT: {{ index .Values "open-webui" "userAgent" | quote }}
-  WEBUI_NAME: {{ index .Values "open-webui" "name" | quote }}
-  WEBUI_URL: {{ index .Values "open-webui" "url" | quote }}
+  ALCF_LIST_ENDPOINTS_URL: {{ printf "http://%s:%v/resource_server/list-endpoints" (include "first.gatewayName" .) .Values.gateway.service.port | quote }}
+  DEFAULT_USER_ROLE: {{ $openWebUI.defaultUserRole | quote }}
+  GATEWAY_API_WHOAMI_URL: {{ printf "http://%s:%v/resource_server/whoami" (include "first.gatewayName" .) .Values.gateway.service.port | quote }}
+  USER_AGENT: {{ $openWebUI.userAgent | quote }}
+  WEBUI_NAME: {{ $openWebUI.name | quote }}
+  WEBUI_URL: {{ $openWebUI.url | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "first.openWebUIProxyConfigName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: open-webui
+data:
+  http_proxy: {{ .Values.http_proxy | quote }}
+  https_proxy: {{ .Values.https_proxy | quote }}
+  NO_PROXY: {{ compact (list .Values.no_proxy (include "first.gatewayName" .)) | join "," | quote }}
+{{- end }}

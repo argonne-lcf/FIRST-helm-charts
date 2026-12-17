@@ -1,45 +1,135 @@
----
-
+{{- if .Values.redis.enabled }}
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
-  name: redis-deployment
+  name: {{ include "first.redisName" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-    app: redis
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: redis
 spec:
+  serviceName: {{ include "first.redisName" . }}
+  replicas: 1
+  revisionHistoryLimit: 5
   selector:
     matchLabels:
-      app: redis
-  replicas: 1
+      {{- include "first.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: redis
   template:
     metadata:
       labels:
-        app: redis
+        {{- include "first.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: redis
     spec:
-      containers:
-      - name: redis
-        image: {{ .Values.redis.image | quote }}
-        ports:
-        - containerPort: {{ .Values.redis.port | default 6379 }}
-          name: redis
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.redis.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
-        - name: goharborcred
-
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: redis
+          image: "{{ .Values.redis.image.repository }}:{{ .Values.redis.image.tag }}"
+          imagePullPolicy: {{ .Values.redis.image.pullPolicy }}
+          command:
+            - redis-server
+            - --port
+            - {{ .Values.redis.service.port | quote }}
+            - --appendonly
+            - "no"
+            - --save
+            - "900 1"
+            - --io-threads
+            - "2"
+            - --tcp-backlog
+            - "511"
+            - --maxmemory-policy
+            - noeviction
+            - --latency-monitor-threshold
+            - "10"
+            - --slowlog-log-slower-than
+            - "10000"
+            - --slowlog-max-len
+            - "128"
+          ports:
+            - name: redis
+              containerPort: {{ .Values.redis.service.port }}
+              protocol: TCP
+          securityContext:
+            {{- toYaml .Values.redis.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          startupProbe:
+            exec:
+              command: ["redis-cli", "-p", {{ .Values.redis.service.port | quote }}, "ping"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "-p", {{ .Values.redis.service.port | quote }}, "ping"]
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command: ["redis-cli", "-p", {{ .Values.redis.service.port | quote }}, "ping"]
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.redis.resources | nindent 12 }}
+      {{- if not .Values.redis.persistence.enabled }}
+      volumes:
+        - name: data
+          emptyDir: {}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if .Values.redis.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "first.selectorLabels" . | nindent 10 }}
+          app.kubernetes.io/component: redis
+      spec:
+        accessModes:
+          {{- toYaml .Values.redis.persistence.accessModes | nindent 10 }}
+        resources:
+          requests:
+            storage: {{ .Values.redis.persistence.size | quote }}
+        {{- include "first.storageClass" .Values.redis.persistence.storageClass | nindent 8 }}
+  {{- end }}
 ---
-
 apiVersion: v1
 kind: Service
 metadata:
-  name: redis-service
+  name: {{ include "first.redisName" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-    app: redis
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: redis
 spec:
+  type: ClusterIP
   selector:
-    app: redis
+    {{- include "first.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: redis
   ports:
     - name: redis
-      port: {{ .Values.redis.port | default 6379 }}
-      targetPort: {{ .Values.redis.port | default 6379 }}
-  type: ClusterIP
+      port: {{ .Values.redis.service.port }}
+      targetPort: redis
+      protocol: TCP
+{{- end }}

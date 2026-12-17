@@ -1,0 +1,19 @@
+{{- $openWebUI := index .Values "open-webui" -}}
+{{- $persistence := $openWebUI.persistence -}}
+{{- if and $openWebUI.enabled $persistence.enabled (not $persistence.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "first.openWebUIPVCName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: open-webui
+spec:
+  accessModes:
+    {{- toYaml $persistence.accessModes | nindent 4 }}
+  resources:
+    requests:
+      storage: {{ $persistence.size | quote }}
+  {{- include "first.storageClass" $persistence.storageClass | nindent 2 }}
+{{- end }}
