@@ -62,6 +62,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- toYaml $probe -}}
 {{- end }}
 
+{{- define "first.controllerReadinessProbe" -}}
+{{- $probe := deepCopy .Values.controller.readinessProbe -}}
+{{- if and $probe.httpGet (not $probe.httpGet.path) -}}
+{{- $_ := set $probe.httpGet "path" "/healthz" -}}
+{{- end -}}
+{{- toYaml $probe -}}
+{{- end }}
+
 {{- define "first.openWebUIConfigName" -}}
 {{- printf "%s-open-webui-config" (include "first.fullname" . | trunc 45 | trimSuffix "-") | trunc 63 | trimSuffix "-" }}
 {{- end }}
