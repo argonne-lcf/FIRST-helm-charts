@@ -98,7 +98,7 @@ https_proxy: ""
 no_proxy: ".svc,.cluster.local"
 
 # Non-secret settings shared by gateway and controller-manager. Values must be
-# strings; nested FIRST settings use JSON plus the double-underscore delimiter.
+# strings. Nested FIRST settings use JSON plus the double-underscore delimiter.
 # Replace every REPLACE_ME and configure authorization for your environment.
 # Data staging is disabled until its collection ID and client are configured.
 config:
@@ -116,6 +116,20 @@ config:
 gateway:
   enabled: true
   replicaCount: 4
+  # Selectors must match this release's gateway Pods. See the README example.
+  topologySpreadConstraints: []
+  podDisruptionBudget:
+    enabled: false
+    # When enabled, set exactly one of minAvailable or maxUnavailable.
+    # minAvailable: 2
+    # maxUnavailable: 1
+  terminationGracePeriodSeconds: 30
+  # Optional container lifecycle hooks, such as a preStop endpoint-drain delay.
+  lifecycle: {}
+  uvicorn:
+    # Passed as UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN without replacing command.
+    # Null preserves the image default. Set below terminationGracePeriodSeconds.
+    timeoutGracefulShutdown: null
   existingSecret: first-gateway-secret
   secretEnv:
     FIRST_GLOBUS__APP_ID: REPLACE_ME
@@ -174,6 +188,16 @@ gateway:
 
 controller:
   enabled: true
+  # Two or more replicas use active/standby rolling updates with /healthz
+  # readiness.
+  replicaCount: 1
+  # Selectors must match this release's controller-manager Pods.
+  topologySpreadConstraints: []
+  podDisruptionBudget:
+    enabled: false
+    # When enabled, set exactly one of minAvailable or maxUnavailable.
+    # minAvailable: 1
+    # maxUnavailable: 1
   existingSecret: first-controller-secret
   secretEnv:
     FIRST_GLOBUS__APP_ID: REPLACE_ME
@@ -211,9 +235,11 @@ controller:
     periodSeconds: 5
     timeoutSeconds: 3
     failureThreshold: 60
+  # Every replica count defaults to /healthz so healthy standby candidates
+  # are Ready. An explicit httpGet.path takes precedence. Use /readyz only
+  # for active-leader diagnostics.
   readinessProbe:
     httpGet:
-      path: /healthz
       port: admin
     periodSeconds: 10
     timeoutSeconds: 3

@@ -1,4 +1,11 @@
 {{- if .Values.gateway.enabled }}
+{{- $uvicornTimeout := .Values.gateway.uvicorn.timeoutGracefulShutdown -}}
+{{- if and (not (kindIs "invalid" $uvicornTimeout)) (ge (int $uvicornTimeout) (int .Values.gateway.terminationGracePeriodSeconds)) }}
+{{- fail "gateway.uvicorn.timeoutGracefulShutdown must be less than gateway.terminationGracePeriodSeconds. Also reserve time for any preStop hook" }}
+{{- end }}
+{{- if and .Values.gateway.podDisruptionBudget.enabled (lt (int .Values.gateway.replicaCount) 1) }}
+{{- fail "gateway.podDisruptionBudget.enabled requires gateway.replicaCount to be at least 1" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -68,6 +75,10 @@ spec:
             - secretRef:
                 name: {{ include "first.gatewaySecretName" . }}
           env:
+            {{- if not (kindIs "invalid" $uvicornTimeout) }}
+            - name: UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN
+              value: {{ $uvicornTimeout | quote }}
+            {{- end }}
             - name: FIRST_DB_URL
               valueFrom:
                 secretKeyRef:
@@ -99,10 +110,14 @@ spec:
           livenessProbe:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          {{- with .Values.gateway.lifecycle }}
+          lifecycle:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           resources:
             {{- toYaml .Values.gateway.resources | nindent 12 }}
           terminationMessagePolicy: FallbackToLogsOnError
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: {{ .Values.gateway.terminationGracePeriodSeconds }}
       volumes:
         - name: prompt-records
           {{- if .Values.promptRecords.enabled }}
@@ -115,6 +130,10 @@ spec:
         {{- with .Values.gateway.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+      {{- with .Values.gateway.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
@@ -175,4 +194,25 @@ spec:
       targetPort: metrics
       protocol: TCP
     {{- end }}
+{{- if .Values.gateway.podDisruptionBudget.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "first.gatewayName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "first.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  {{- if hasKey .Values.gateway.podDisruptionBudget "minAvailable" }}
+  minAvailable: {{ .Values.gateway.podDisruptionBudget.minAvailable }}
+  {{- else }}
+  maxUnavailable: {{ .Values.gateway.podDisruptionBudget.maxUnavailable }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "first.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: gateway
+{{- end }}
 {{- end }}
