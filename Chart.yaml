@@ -3,7 +3,7 @@ name: alcf-inference-api
 description: >-
   FIRST v2 inference gateway, controller-manager, and core dependencies
 type: application
-version: 0.2.0
+version: 0.3.0
 appVersion: "10bfee0"
 keywords:
   - alcf

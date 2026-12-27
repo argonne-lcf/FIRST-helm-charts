@@ -178,6 +178,152 @@ The prompt-record PVC defaults to 50 Gi and `ReadWriteMany`. Set
 `promptRecords.storageClass` if the cluster default does not provide suitable
 shared storage.
 
+### Workload HA and voluntary disruption tolerance
+
+Topology spreading and PodDisruptionBudgets (PDBs) are independently configurable
+for the gateway and controller-manager. Both are opt-in and render no additional
+configuration by default:
+
+- `gateway.topologySpreadConstraints` and `controller.topologySpreadConstraints`
+  accept Kubernetes topology-spread constraint lists. Include the release and
+  component labels in each selector so one release does not spread against Pods
+  from another release or workload.
+- `gateway.podDisruptionBudget` and `controller.podDisruptionBudget` accept
+  `enabled`, plus exactly one of `minAvailable` or `maxUnavailable` when enabled.
+  Either budget can be a non-negative integer or a percentage such as `"50%"`.
+  The component must have at least one replica. Disable its PDB when scaling the
+  Deployment to zero.
+
+For example, this configuration keeps at least two of three gateways available
+and one of two controller replicas available during compatible voluntary drains.
+It also spreads each component across zones and gives the gateway time to drain:
+
+```yaml
+gateway:
+  replicaCount: 3
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: alcf-inference-api
+          app.kubernetes.io/instance: first-v2
+          app.kubernetes.io/component: gateway
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 2
+  terminationGracePeriodSeconds: 90
+  lifecycle:
+    preStop:
+      exec:
+        command: ["sh", "-c", "sleep 10"]
+  uvicorn:
+    timeoutGracefulShutdown: 75
+
+controller:
+  replicaCount: 2
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: alcf-inference-api
+          app.kubernetes.io/instance: first-v2
+          app.kubernetes.io/component: controller-manager
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+```
+
+Adjust `app.kubernetes.io/name` when using `nameOverride`, and use the actual
+release name in `app.kubernetes.io/instance`. `ScheduleAnyway` is best-effort.
+`DoNotSchedule` enforces the skew but can leave Pods pending. Neither option
+creates nodes, zone labels, or capacity. A two-zone cluster cannot satisfy a
+three-zone placement requirement, so size the topology and budgets together.
+
+The controller defaults to `controller.replicaCount: 1`, `Recreate`, and `/healthz`
+readiness. That preserves the original lease-acquisition rollout behavior. Zero
+or one replica uses the same strategy and readiness path. Two or more replicas
+select active/standby rolling updates with `maxSurge: 1` and `maxUnavailable: 0`.
+Startup and liveness remain on `/healthz`, and readiness now defaults to `/healthz`
+at every replica count.
+
+Every healthy controller candidate serves the state-backed private admin API, while
+only the PostgreSQL lease holder runs background workers. Healthy standby Pods must
+therefore be Ready: they can serve admin Service traffic, contribute to Deployment
+availability, and provide the healthy capacity assumed by the active/standby rollout
+and PDB example above. Use a FIRST image that implements this healthy-candidate admin
+API and PostgreSQL standby lease waiting before selecting multiple controller replicas.
+
+`/readyz` is active-leader diagnostics only. An explicit
+`controller.readinessProbe.httpGet.path` still takes precedence, so operators can
+select `/readyz` deliberately, but it is intentionally not the Deployment/Service
+readiness default. Standby candidates do not pass an active-only leader check and
+would never contribute to desired availability or Service endpoints. During a rolling
+update, the old active Pod holds the lease while the surge Pod starts as a standby.
+That surge Pod could never pass `/readyz`. With `maxUnavailable: 0`, the Deployment
+could not remove the old active Pod while its replacement was unavailable, so the
+lease could not move and the rollout would deadlock. `/healthz` avoids making
+background-worker leadership a prerequisite for Deployment availability.
+
+**PDB limitations:** PDBs constrain voluntary evictions such as a correctly
+implemented node drain. They do not prevent node or kernel failures, direct Pod
+deletion, scale-down, or replacement by a Deployment rollout, and they do not
+create redundancy by themselves. In particular, a PDB does not change the
+single-controller `Recreate` strategy. An overly strict budget or insufficient
+healthy capacity can block drains indefinitely. Keep `maxUnavailable: 0` or
+`minAvailable` equal to all replicas only when intentional drain blockage is
+acceptable. Test drains and upgrades with the actual replica count and topology.
+
+The bundled development PostgreSQL and Redis StatefulSets remain single-replica
+and have no HA/replica switches. Gateway and controller PDBs do not protect those
+datastores. Use appropriately redundant external PostgreSQL and Redis services
+for production HA.
+
+#### Gateway termination and streaming
+
+`gateway.terminationGracePeriodSeconds` retains the previous default of 30, and
+`gateway.lifecycle` is an optional Kubernetes container lifecycle object. The
+example's `preStop` delay gives endpoint removal time to propagate before Uvicorn
+receives SIGTERM. It is not required and is omitted by default.
+
+Set `gateway.uvicorn.timeoutGracefulShutdown` to add the
+`UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN` environment variable without replacing the
+image command. Its null default preserves the image's existing behavior. The
+value must be zero or greater and strictly less than
+`gateway.terminationGracePeriodSeconds`. Also reserve time for every `preStop`
+hook and a safety margin. In the example, the 10-second hook plus 75-second
+Uvicorn timeout fits within the 90-second Pod grace period. Helm cannot infer the
+duration of arbitrary lifecycle commands.
+
+The companion stock FIRST Dockerfile integration is required to set
+`ENV UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN=20` and remove the stock
+`--timeout-graceful-shutdown` CLI flag. Its Uvicorn launcher must honor `UVICORN_`
+environment variables so the image default and this chart's environment-variable
+override affect the server. This is separate image integration. The chart does not
+build or publish an image.
+
+Existing `gateway.command` overrides are rendered verbatim. An explicit custom
+`--timeout-graceful-shutdown` command flag has Uvicorn's normal CLI precedence and
+wins over the image or chart environment. A custom launcher that honors neither the
+flag nor the environment variable must configure its own graceful-shutdown timeout.
+
+A JLSE-vendored default command may instead set `--timeout-graceful-shutdown`
+directly from this value. That downstream integration must later be transplanted to
+the stock image ENV contract. It does not change the handling of explicit custom
+`gateway.command` overrides.
+
+**Streaming limitations:** neither a PDB nor these timeouts transfer existing
+HTTP/SSE streams to another Pod or guarantee that a stream finishes. Kubernetes
+termination grace is a hard deadline. Connections still running at the deadline
+are terminated. Readiness removal and `preStop` propagation are also not
+instantaneous at every proxy. Configure the external front door for connection
+draining, SSE, and long request timeouts, and use client reconnect/retry behavior
+for requests that must tolerate replacement. Long-lived streams may require a
+larger, separately tested grace budget. A PDB does not extend that budget.
+
 ### Optional bundled development services
 
 For a disposable development installation, enable PostgreSQL and Redis and
